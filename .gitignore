@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.rar
+*.zip
+.DS_Store
+Thumbs.db
+archive/
+model_suite_code_1/
+*_1.xlsx
+*(1).*
+ECON4305Group4_Report.pdf
+Instruction
+Updated files/

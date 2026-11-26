@@ -1,0 +1,3 @@
+version,sigma,features,max_depth,learning_rate,n_estimators,min_samples_leaf,max_features,subsample
+default,1.7380761718864863,CLEANED_22,2,0.05,100,,,
+tuned,1.5367754403435494,all,4,0.05,533,3.0,0.7,0.8
