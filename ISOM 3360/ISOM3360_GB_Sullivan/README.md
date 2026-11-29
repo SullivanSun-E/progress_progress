@@ -2,20 +2,38 @@
 
 Sullivan's day-ahead and within-day Gradient Boosting models for the Hong Kong maximum temperature. This folder does not train the Random Forest, KNN, or XGBoost models.
 
-## Quick Teacher Replication (< 60 Seconds)
+## Run Order
 
-The checked-in CSVs under `RESULT/` and `outputs/` are the replication evidence. From this folder:
+The checked-in CSVs under `RESULT/` and `outputs/` are the results of the two steps below. From this folder:
+
+### 1. Train the daily models
+
+`data/hko_training_set.csv` and `data/pm_markets_cleaned.csv` are already in the folder. Train 2010–2022, choose settings on 2023, and test from 1 January 2024 through 23 November 2026.
 
 ```bash
 python gb_daily.py
+```
+
+This writes `RESULT/daily/`. The search takes about 8 minutes. Test RMSE is 1.804°C for the default model and 1.682°C for the tuned model (depth 4, learning rate 0.05, 533 trees).
+
+### 2. Fit the seven quantile models
+
+Run this after step 1. It reads the tuned settings from `RESULT/daily/gb_daily_settings.csv`.
+
+```bash
 python gb_quantile.py
+```
+
+This writes `RESULT/quantile/` plus `outputs/daily_preds.csv` and `outputs/daily_bracket_probs.csv`. The seven fits take about 3 minutes. The 2023 search selects a spread of 1.15. Test bracket log-loss is 1.997, and 80% coverage is 76.7%.
+
+### 3. Hourly model and backtest, not run
+
+These commands are in the folder and were not executed. `gb_hourly.py` needs `data/hourly_frame.csv` and `data/daily_table.csv`. `gb_backtest.py` needs `data/pm_price_10min.csv`, and it reads the daily and quantile CSVs from steps 1 and 2.
+
+```bash
 python gb_hourly.py
 python gb_backtest.py
 ```
-
-No download step is required for the daily and quantile scripts. `data/hko_training_set.csv` and `data/pm_markets_cleaned.csv` are already here. Regenerating the daily search takes about 8 minutes, and the seven quantile models take about 3 minutes.
-
-`gb_hourly.py` also needs `data/hourly_frame.csv` and `data/daily_table.csv`. `gb_backtest.py` also needs `data/pm_price_10min.csv`. Those three tables were not in the source bundle, so the hourly fit and the Polymarket backtest were not rerun.
 
 ## Evidence Map
 
@@ -32,11 +50,9 @@ No download step is required for the daily and quantile scripts. `data/hko_train
 | `gb_quantile.py` | `RESULT/quantile/gb_reliability.csv` | Predicted probability against observed frequency. |
 | `gb_quantile.py` | `outputs/daily_preds.csv` | `date, split, actual, pred_default, pred_tuned, pred_upgraded`. |
 | `gb_quantile.py` | `outputs/daily_bracket_probs.csv` | Calibrated quantile probability for each market bracket. |
-| `gb_hourly.py` | `RESULT/hourly/gb_hourly_metrics.csv` | Default and tuned hourly log-loss and RMSE, once the hourly tables are present. |
-| `gb_hourly.py` | `RESULT/hourly/gb_hourly_tuning_log.csv` | Validation log-loss for the hourly grid. |
-| `gb_hourly.py` | `outputs/hourly_probs.csv` | `date, hour, time_hkt, rmax, final_max, version, p_d0..p_d8`. |
-| `gb_backtest.py` | `RESULT/backtest/gb_backtest_summary.csv` | First-signal PnL at 00:10 and, for the hourly model, at a 70-minute lag. |
-| `gb_backtest.py` | `RESULT/backtest/gb_backtest_first_signal_trades.csv` | First-signal trades. |
+| `gb_hourly.py` | `RESULT/hourly/gb_hourly_metrics.csv` | Not written in this run. Needs `data/hourly_frame.csv` and `data/daily_table.csv`. |
+| `gb_hourly.py` | `outputs/hourly_probs.csv` | Not written in this run. Columns would be `date, hour, time_hkt, rmax, final_max, version, p_d0..p_d8`. |
+| `gb_backtest.py` | `RESULT/backtest/gb_backtest_summary.csv` | Not written in this run. Needs `data/pm_price_10min.csv`. |
 
 ## Gradient Boosting Results
 

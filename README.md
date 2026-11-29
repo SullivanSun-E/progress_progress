@@ -2,6 +2,8 @@
 
 This repository contains Sullivan Sun's Gradient Boosting evaluation track for the Hong Kong Observatory daily maximum, plus a neural network and a k-means++ model on the cleaned HKO table. The shared data scripts build the lagged weather features and the Polymarket extracts. `gb_daily.py` and `gb_quantile.py` were run on the checked-in training file. The hourly classifier and the Gradient Boosting backtest are in the same folder and were not rerun.
 
+Each prediction file now carries `hko_forecast_c`, the HKO official maximum issued the evening before the target day. That column is a reference forecast. The models themselves are fit on lagged HKO observations, and the score for every model is the error against the observed HKO maximum.
+
 Polymarket contracts use one-degree brackets. The `31 C` bracket is `31.0` through `31.9` C, the same event as the floor of the daily maximum equaling 31.
 
 ## 60-second teacher fast track
@@ -137,6 +139,8 @@ ISOM 3360/ISOM3360_GB_Sullivan/RESULT/quantile/gb_spread_calibration.csv
 ISOM 3360/ISOM3360_GB_Sullivan/RESULT/quantile/gb_reliability.csv
 ISOM 3360/ISOM3360_GB_Sullivan/outputs/daily_preds.csv
 ISOM 3360/ISOM3360_GB_Sullivan/outputs/daily_bracket_probs.csv
+ISOM 3360/Storage/HKO/processed/hko_official_forecast.csv
+ISOM 3360/RESULT/hko_forecast_reference.csv
 ```
 
 The hourly classifier and the backtest still need the hourly frame, the daily table, and 10-minute prices. Those three files are not in this folder.
@@ -157,6 +161,8 @@ The hourly classifier and the backtest still need the hourly frame, the daily ta
 | GB training table | HKO rows from 2010-01-01 through 2026-11-23 | `ISOM 3360/ISOM3360_GB_Sullivan/data/hko_training_set.csv` |
 | GB market table | Cleaned Polymarket brackets | `ISOM 3360/ISOM3360_GB_Sullivan/data/pm_markets_cleaned.csv` |
 | Canonical daily builder | HKO observations and lagged training set | `ISOM 3360/Storage/HKO/processed/` |
+| HKO official forecast | Evening-before maximum, joined onto the prediction files as `hko_forecast_c` | `ISOM 3360/Storage/HKO/processed/hko_official_forecast.csv` |
+| Forecast reference scores | RMSE, MAE, bias, and bracket hit against that forecast | `ISOM 3360/RESULT/hko_forecast_reference.csv` |
 | Neural network | Continuous maximum and 1°C cutoff probabilities | `ISOM 3360/ann_models.py` |
 | k-means++ | Weather-day clusters and cluster-mean forecasts | `ISOM 3360/kmeans_plus_plus.py`, `ISOM 3360/kmeans_plus_plus_predict.py` |
 
@@ -180,6 +186,19 @@ The calibrated quantile model covers the actual maximum with its nominal 80% int
 Permutation importance on 2023 is led by yesterday's mean temperature, yesterday's minimum, and the seasonal cosine. The year column has zero importance once the seasonal terms are present.
 
 The hourly row and the published daily-quantile first-signal PnL of about +7.04 are the earlier suite figures. This checkout did not recompute them. The backtest fee is `0.05 * price * (1 - price)`, and the minimum edge is 5 percentage points.
+
+### HKO official forecast
+
+The evening-before HKO forecast is available for 1,035 of the 1,058 Gradient Boosting test days. The other 23 test days, and all of 2023, are blank in `hko_forecast_c`. On those 1,035 days the official forecast has RMSE 1.175°C, MAE 0.923°C, bias −0.129°C, and a 33.6% bracket hit rate.
+
+| Run | Rows | RMSE (°C) | MAE (°C) | Bracket hit |
+|---|---:|---:|---:|---:|
+| HKO official forecast, evening before | 1,035 | 1.175 | 0.923 | 33.6% |
+| Daily GB, default | 1,035 | 1.777 | 1.416 | 21.6% |
+| Daily GB, tuned | 1,035 | 1.662 | 1.303 | 26.8% |
+| Seven-quantile GB, median | 1,035 | 1.678 | 1.302 | 24.4% |
+
+The same reference is joined onto `gb_daily_predictions.csv`, `outputs/daily_preds.csv`, and `gb_quantile_predictions.csv`. Full scores are in `ISOM 3360/RESULT/hko_forecast_reference.csv`.
 
 ## Optional hourly extension
 
@@ -205,7 +224,7 @@ ISOM 3360/RESULT/ann_metrics.csv
 | Neural network, test from 2024 | 1,004 | 1.730 | 1.355 |
 | Neural network, validation 2023 | 365 | 1.653 | 1.323 |
 
-Cutoff Brier scores and log-loss are in `ann_metrics.csv`. This test window is the cleaned table, so it is shorter than the 1,058-day Gradient Boosting window.
+Cutoff Brier scores and log-loss are in `ann_metrics.csv`. This test window is the cleaned table, so it is shorter than the 1,058-day Gradient Boosting window. `ann_predictions.csv` includes `hko_forecast_c`. On the 992 test days with an evening-before forecast, the network has RMSE 1.709°C, MAE 1.339°C, and a 24.0% bracket hit rate. The HKO forecast on those same days has RMSE 1.190°C, MAE 0.938°C, and a 33.1% hit rate.
 
 ## k-means++
 
@@ -235,4 +254,4 @@ ISOM 3360/RESULT/kmeans/kmeans_prediction_k_selection.csv
 | k-means++, 19 clusters, test from 2024 | 1,004 | 2.606 | 2.080 |
 | k-means++, 19 clusters, validation 2023 | 365 | 2.404 | 1.941 |
 
-Silhouette score selects 2 clusters on the full cleaned sample: 2,759 cooler days with mean maximum 21.9°C, and 3,358 warmer days with mean maximum 30.6°C. The prediction search selects 19 clusters. Pass `--k` to either script to fix the cluster count.
+Silhouette score selects 2 clusters on the full cleaned sample: 2,759 cooler days with mean maximum 21.9°C, and 3,358 warmer days with mean maximum 30.6°C. The prediction search selects 19 clusters. Pass `--k` to either script to fix the cluster count. `kmeans_predictions.csv` includes `hko_forecast_c`. On the same 992 test days, the 19-cluster forecast has RMSE 2.572°C, MAE 2.059°C, and a 14.2% bracket hit rate.
