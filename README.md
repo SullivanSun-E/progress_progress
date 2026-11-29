@@ -1,237 +1,224 @@
-# Hong Kong Temperature Prediction Market
+# ISOM 3360: Hong Kong Temperature Prediction
 
-## Overview
+This repository contains Sullivan Sun's Gradient Boosting evaluation track for the Hong Kong Observatory daily maximum, plus a neural network and a k-means++ model on the cleaned HKO table. The shared data scripts build the lagged weather features and the Polymarket extracts. `gb_daily.py` and `gb_quantile.py` were run on the checked-in training file. The hourly classifier and the Gradient Boosting backtest are in the same folder and were not rerun.
 
-This project uses HKO weather data and Polymarket Hong Kong temperature markets to evaluate three day-ahead approaches:
+Polymarket contracts use one-degree brackets. The `31 C` bracket is `31.0` through `31.9` C, the same event as the floor of the daily maximum equaling 31.
 
-- Sullivan Sun's Gradient Boosting models: a default regression on the 22 Lasso-selected features, a tuned regression on all 34 weather features, and a seven-quantile forecast distribution.
-- A neural network with one hidden-layer stack for the continuous daily maximum and one network for each 1°C cutoff.
-- A k-means++ model that assigns each day to a weather cluster and predicts that cluster's mean training maximum.
+## 60-second teacher fast track
 
-Polymarket contracts use one-degree brackets. For example, the `31 C` bracket represents temperatures from `31.0` through `31.9` C, the same event as the floor of the daily maximum equaling 31.
+From the repository root, with the environment activated, run the daily and quantile Gradient Boosting scripts against the checked-in data:
 
-The hourly Gradient Boosting classifier and the Polymarket backtest are in the same folder. They were not rerun, because the hourly weather tables and the 10-minute price file are not in the folder.
+```bash
+python "ISOM 3360/ISOM3360_GB_Sullivan/gb_daily.py"
+python "ISOM 3360/ISOM3360_GB_Sullivan/gb_quantile.py"
+```
+
+The scripts print the test scores and write the CSVs under `ISOM 3360/ISOM3360_GB_Sullivan/RESULT/`. The daily search takes about 8 minutes and the seven quantile fits take about 3 minutes, so a full rerun is longer than 60 seconds. The checked-in result files are the evidence from this checkout. These two commands do not require the large hourly HKO archive or the 10-minute price file.
 
 ## Environment
 
-The project uses this Python interpreter:
+Python 3.12 or later is a suitable runtime. From the repository root:
 
 ```bash
-/home/codespace/.python/current/bin/python3
+python -m venv .venv
 ```
 
-Required packages include `numpy`, `pandas`, `scipy`, `scikit-learn`, `statsmodels`, and `pypdf`. The Gradient Boosting scripts also use the packages in `ISOM 3360/ISOM3360_GB_Sullivan/requirements.txt`.
-
-Run the data steps from the repository root:
+Activate the environment for your shell:
 
 ```bash
-cd /workspaces/progress_progress
+PowerShell: .\.venv\Scripts\Activate.ps1
+macOS/Linux: source .venv/bin/activate
 ```
-
-Run the Gradient Boosting scripts from their folder:
 
 ```bash
-cd "ISOM 3360/ISOM3360_GB_Sullivan"
+python -m pip install -r "ISOM 3360/ISOM3360_GB_Sullivan/requirements.txt"
 ```
 
-## Run Order
+The `.venv` directory is local and ignored by Git. That requirements file covers Gradient Boosting, the neural network, and k-means++.
 
-### 1. Refresh HKO data
+## Transparent replication guide: Steps 1–10
 
-This downloads or reuses the cached HKO source files, builds lagged weather features, and writes the daily table used by Gradient Boosting. Every predictor is known by the end of the previous day.
+Run commands from the repository root unless a step says otherwise.
+
+### Step 1: Set up Python
+
+Create and activate `.venv` and install `ISOM 3360/ISOM3360_GB_Sullivan/requirements.txt` using the commands above.
+
+### Step 2: Refresh HKO daily data and build features
 
 ```bash
-/home/codespace/.python/current/bin/python3 "ISOM 3360/hko_build_training_set.py"
+python "ISOM 3360/hko_build_training_set.py"
 ```
 
-Outputs:
+The builder caches the monthly HKO CSV series under `ISOM 3360/Storage/HKO/raw_hko/` and writes observations and lagged features under `ISOM 3360/Storage/HKO/processed/`. The Gradient Boosting run uses the copy at `ISOM 3360/ISOM3360_GB_Sullivan/data/hko_training_set.csv`, from 1 January 2010 through 23 November 2026. The builder's default end date is 30 September 2026. Pass `--start` and `--end` to change the window.
+
+### Step 3: Clean the training set
+
+```bash
+python "ISOM 3360/cleaning.py"
+```
+
+Correlations use available observations. VIF and Lasso use complete predictor rows, and rows with missing selected predictors are excluded from the cleaned modeling file. The default Gradient Boosting model uses the 22 Lasso-selected columns. The tuned model keeps all 34 columns in `data/hko_training_set.csv`. The neural network and k-means++ read `ISOM 3360/Storage/HKO/cleaned/hko_training_set_cleaned.csv`.
+
+### Step 4: Refresh Polymarket source files
+
+This step requires network access.
+
+```bash
+python "ISOM 3360/polymarket_hk_temp_scraper.py"
+```
+
+The scraper writes market metadata, hourly Yes prices, and the HKO daily extract under `ISOM 3360/Storage/PM/`. Gradient Boosting uses the market file for bracket labels. Prices are not model inputs.
+
+### Step 5: Clean Polymarket markets, prices, and settlements
+
+```bash
+python "ISOM 3360/clean_pm_data.py"
+```
+
+This normalizes dates, timestamps, numeric fields, and prices, and removes duplicate market keys. The original exports stay in place. The cleaned market file used by Gradient Boosting is `ISOM 3360/ISOM3360_GB_Sullivan/data/pm_markets_cleaned.csv`.
+
+### Step 6: Train the daily Gradient Boosting models
+
+```bash
+python "ISOM 3360/ISOM3360_GB_Sullivan/gb_daily.py"
+```
+
+The split is train 2010–2022 (4,748 days), validation 2023 (365 days), and test 1 January 2024 through 23 November 2026 (1,058 days). The test model is refit on 2010–2023. The default model uses 100 trees, learning rate 0.05, and depth 2 on the 22 Lasso features. The tuned search covers depth in `{2, 3, 4, 5}` and learning rate in `{0.02, 0.05, 0.10}`, grows up to 1,500 trees, and keeps the tree count with the lowest 2023 RMSE. The selected setting is depth 4, learning rate 0.05, and 533 trees.
+
+Results are saved under `ISOM 3360/ISOM3360_GB_Sullivan/RESULT/daily/`. The default bracket log-loss uses that model's own 2023 residual standard deviation. The metrics file also stores the suite-matched figure, which reused the tuned residual standard deviation.
+
+### Step 7: Fit the seven quantile Gradient Boosting models
+
+Run this after Step 6. It reads the tuned depth, learning rate, and tree count from `RESULT/daily/gb_daily_settings.csv`.
+
+```bash
+python "ISOM 3360/ISOM3360_GB_Sullivan/gb_quantile.py"
+```
+
+Seven quantile regressions are fit at 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, and 0.95. Each day's quantiles are sorted so a higher percentile cannot fall below a lower one. The distribution is a piecewise-linear CDF with normal tails. A spread multiplier from 0.80 to 2.00, in steps of 0.05, is chosen by minimizing 2023 bracket log-loss. The selected multiplier is 1.15.
+
+Results are saved under `ISOM 3360/ISOM3360_GB_Sullivan/RESULT/quantile/`. Team-compatible copies are `outputs/daily_preds.csv` and `outputs/daily_bracket_probs.csv`.
+
+### Step 8: Run the Gradient Boosting backtest
+
+This step was not run. It needs `ISOM 3360/ISOM3360_GB_Sullivan/data/pm_price_10min.csv`.
+
+```bash
+python "ISOM 3360/ISOM3360_GB_Sullivan/gb_backtest.py"
+```
+
+The fee is `0.05 * price * (1 - price)`. Buy Yes edge is `model_p - price - fee`. Buy No edge is `(1 - model_p) - (1 - price) - fee`. A trade is recorded when the edge exceeds 0.05. Excluded market dates are 13 March, 14 March, 18 May, and 19 May 2026. Daily default, daily tuned, and calibrated quantile forecasts are scored at 00:10. The tuned hourly forecast is scored at `h:10`, and the same signals are also priced 70 minutes later. A 5,000-draw day-block bootstrap uses seed 0.
+
+The summary and first-signal trades would be saved under `ISOM 3360/ISOM3360_GB_Sullivan/RESULT/backtest/`.
+
+### Step 9: Prepare the hourly HKO dataset and run the hourly Gradient Boosting classifier
+
+This step was not run. Obtain `hourly_frame.csv` and `daily_table.csv` from the team's hourly HKO pipeline and place them in `ISOM 3360/ISOM3360_GB_Sullivan/data/`. The multi-year archive is large and should stay out of Git.
+
+```bash
+python "ISOM 3360/ISOM3360_GB_Sullivan/gb_hourly.py"
+```
+
+At hour `h` the running maximum since midnight is known. The classifier predicts how many further degrees the final maximum will rise, in classes 0 through 8. Training days end on 30 June 2026, validation is July–August 2026, and the test period starts on 1 September 2026. The default classifier uses 100 iterations, learning rate 0.05, and depth 2. The tuned search covers learning rate in `{0.05, 0.1}`, depth in `{3, 5}`, and minimum leaf size in `{20, 100}`.
+
+### Step 10: Read the checked-in Gradient Boosting evidence
+
+Steps 6 and 7 already write the files a reader needs. No further suite script is required for the daily and quantile claims.
 
 ```text
-ISOM 3360/Storage/HKO/raw_hko/
-ISOM 3360/Storage/HKO/processed/hko_daily_observations.csv
-ISOM 3360/Storage/HKO/processed/hko_training_set.csv
-```
-
-The Gradient Boosting run uses the copy at `ISOM 3360/ISOM3360_GB_Sullivan/data/hko_training_set.csv`, covering `2010-01-01` through `2026-11-23`. The builder's default end date is `2026-09-30`. Custom dates can be supplied with `--start` and `--end`.
-
-### 2. Select the default Gradient Boosting features
-
-This performs correlation screening, VIF reporting, and Lasso feature selection. The default Gradient Boosting model keeps the 22 selected columns: lagged temperature, humidity, pressure, rain, solar radiation, evaporation, wind, recent changes, the seasonal sine and cosine, and year. The tuned model keeps all 34 columns in the training table.
-
-```bash
-/home/codespace/.python/current/bin/python3 "ISOM 3360/cleaning.py"
-```
-
-Output:
-
-```text
-ISOM 3360/Storage/HKO/cleaned/hko_training_set_cleaned.csv
-```
-
-`gb_daily.py` applies those 22 names inside the script. It reads `data/hko_training_set.csv` directly.
-
-### 3. Refresh Polymarket data
-
-This downloads market metadata, hourly Yes prices, and HKO settlement data. Gradient Boosting uses the market file for bracket labels. Prices stay out of the training step.
-
-```bash
-/home/codespace/.python/current/bin/python3 "ISOM 3360/polymarket_hk_temp_scraper.py"
-```
-
-Raw scraper outputs:
-
-```text
-ISOM 3360/Storage/PM/pm_markets.csv
-ISOM 3360/Storage/PM/pm_price_history_hourly.csv
-ISOM 3360/Storage/PM/hko_daily_extract.csv
-```
-
-### 4. Clean Polymarket data
-
-This normalizes dates, timestamps, numeric fields, and prices; removes duplicate market keys; and keeps the original exports unchanged. The cleaned market file is the copy Gradient Boosting reads from `ISOM 3360/ISOM3360_GB_Sullivan/data/pm_markets_cleaned.csv`.
-
-```bash
-/home/codespace/.python/current/bin/python3 "ISOM 3360/clean_pm_data.py"
-```
-
-Outputs:
-
-```text
-ISOM 3360/Storage/PM/cleaned/pm_markets_cleaned.csv
-ISOM 3360/Storage/PM/cleaned/pm_price_history_hourly_cleaned.csv
-ISOM 3360/Storage/PM/cleaned/hko_daily_extract_cleaned.csv
-```
-
-The Gradient Boosting backtest reads 10-minute Yes prices from `data/pm_price_10min.csv`. That file is separate from the hourly price history and is not produced by this clean step.
-
-### 5. Train the daily Gradient Boosting models
-
-Run this from `ISOM 3360/ISOM3360_GB_Sullivan`. The time split is:
-
-- Training: 2010 through 2022 (4,748 days)
-- Validation: 2023 (365 days), used to choose depth, learning rate, and tree count
-- Test: 1 January 2024 through 23 November 2026 (1,058 days), after a refit on 2010–2023
-
-```bash
-cd "ISOM 3360/ISOM3360_GB_Sullivan"
-python gb_daily.py
-```
-
-The default model uses 100 trees, learning rate 0.05, depth 2, a minimum leaf size of 3, 70% of the features at each split, and an 80% row subsample. The tuned model searches depth in `{2, 3, 4, 5}` and learning rate in `{0.02, 0.05, 0.10}`, grows up to 1,500 trees, and keeps the tree count with the lowest 2023 RMSE. The selected setting is depth 4, learning rate 0.05, and 533 trees.
-
-Results are written to:
-
-```text
-ISOM 3360/ISOM3360_GB_Sullivan/RESULT/daily/gb_daily_predictions.csv
 ISOM 3360/ISOM3360_GB_Sullivan/RESULT/daily/gb_daily_metrics.csv
+ISOM 3360/ISOM3360_GB_Sullivan/RESULT/daily/gb_daily_predictions.csv
 ISOM 3360/ISOM3360_GB_Sullivan/RESULT/daily/gb_daily_settings.csv
 ISOM 3360/ISOM3360_GB_Sullivan/RESULT/daily/gb_daily_tuning_log.csv
 ISOM 3360/ISOM3360_GB_Sullivan/RESULT/daily/gb_daily_importance.csv
-```
-
-On the test set, the default RMSE is 1.804°C and the tuned RMSE is 1.682°C. The tuned bracket hit rate is 26.7% and the tuned bracket log-loss is 1.956. The default log-loss, 2.019, uses that model's own 2023 residual standard deviation of 1.74°C. The suite-matched figure, 2.043, reuses the tuned residual standard deviation of 1.54°C and is stored in the same metrics file.
-
-Bracket probabilities for these two point forecasts come from a normal distribution centered on the prediction.
-
-### 6. Fit the seven quantile Gradient Boosting models
-
-Run this after step 5, from the same folder. It reads the tuned depth, learning rate, and tree count from `RESULT/daily/gb_daily_settings.csv`.
-
-```bash
-python gb_quantile.py
-```
-
-Seven quantile regressions are fit at 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, and 0.95. Each day's quantiles are sorted so a higher percentile cannot fall below a lower one. The forecast distribution is a piecewise-linear CDF with normal tails. A spread multiplier from 0.80 to 2.00, in steps of 0.05, is chosen by minimizing 2023 bracket log-loss. The selected multiplier is 1.15.
-
-Results are written to:
-
-```text
-ISOM 3360/ISOM3360_GB_Sullivan/RESULT/quantile/gb_quantile_predictions.csv
-ISOM 3360/ISOM3360_GB_Sullivan/RESULT/quantile/gb_spread_calibration.csv
 ISOM 3360/ISOM3360_GB_Sullivan/RESULT/quantile/gb_quantile_vs_normal.csv
+ISOM 3360/ISOM3360_GB_Sullivan/RESULT/quantile/gb_spread_calibration.csv
 ISOM 3360/ISOM3360_GB_Sullivan/RESULT/quantile/gb_reliability.csv
 ISOM 3360/ISOM3360_GB_Sullivan/outputs/daily_preds.csv
 ISOM 3360/ISOM3360_GB_Sullivan/outputs/daily_bracket_probs.csv
 ```
 
-On the test set, the calibrated quantile model has bracket log-loss 1.997 and 80% interval coverage of 76.7%. The tuned point forecast with one normal residual standard deviation still has the lower bracket log-loss, 1.956.
+The hourly classifier and the backtest still need the hourly frame, the daily table, and 10-minute prices. Those three files are not in this folder.
 
-### 7. Train the hourly Gradient Boosting classifier
+## Evidence map
 
-This step was not run. It needs `data/hourly_frame.csv` and `data/daily_table.csv`.
+| Evidence | Purpose | Location |
+|---|---|---|
+| Daily Gradient Boosting | Default and tuned day-ahead regression, tuning log, and permutation importance | `ISOM 3360/ISOM3360_GB_Sullivan/gb_daily.py` |
+| Daily result tables | Test predictions, metrics, settings, tuning log, and importance | `ISOM 3360/ISOM3360_GB_Sullivan/RESULT/daily/` |
+| Seven-quantile Gradient Boosting | Quantile fit, spread calibration, coverage, and reliability | `ISOM 3360/ISOM3360_GB_Sullivan/gb_quantile.py` |
+| Quantile result tables | Predictions, calibration, coverage, and reliability | `ISOM 3360/ISOM3360_GB_Sullivan/RESULT/quantile/` |
+| Team export | `daily_preds.csv` and `daily_bracket_probs.csv` | `ISOM 3360/ISOM3360_GB_Sullivan/outputs/` |
+| Hourly Gradient Boosting | Within-day classifier. Not run in this checkout | `ISOM 3360/ISOM3360_GB_Sullivan/gb_hourly.py` |
+| Gradient Boosting backtest | 00:10 daily quotes and `h:10` hourly quotes. Not run in this checkout | `ISOM 3360/ISOM3360_GB_Sullivan/gb_backtest.py` |
+| Shared helpers | Paths, scores, bracket probabilities, and the backtest function | `ISOM 3360/ISOM3360_GB_Sullivan/gb_common.py` |
+| Intraday feature code | Hourly feature construction used by `gb_hourly.py` | `ISOM 3360/ISOM3360_GB_Sullivan/xgb_features.py` |
+| GB training table | HKO rows from 2010-01-01 through 2026-11-23 | `ISOM 3360/ISOM3360_GB_Sullivan/data/hko_training_set.csv` |
+| GB market table | Cleaned Polymarket brackets | `ISOM 3360/ISOM3360_GB_Sullivan/data/pm_markets_cleaned.csv` |
+| Canonical daily builder | HKO observations and lagged training set | `ISOM 3360/Storage/HKO/processed/` |
+| Neural network | Continuous maximum and 1°C cutoff probabilities | `ISOM 3360/ann_models.py` |
+| k-means++ | Weather-day clusters and cluster-mean forecasts | `ISOM 3360/kmeans_plus_plus.py`, `ISOM 3360/kmeans_plus_plus_predict.py` |
 
-```bash
-python gb_hourly.py
-```
+All Gradient Boosting scripts derive project paths from `__file__`. No `/home/claude/...` paths are required. The data-prep scripts and `.github/workflows/daily-data-update.yml` are retained.
 
-At hour `h` the running maximum since midnight is known. The model predicts how many further degrees the final maximum will rise, in classes 0 through 8. Training days end on 30 June 2026, validation is July–August 2026, and the test period starts on 1 September 2026. The default classifier uses 100 iterations, learning rate 0.05, and depth 2. The tuned search covers learning rate in `{0.05, 0.1}`, depth in `{3, 5}`, and minimum leaf size in `{20, 100}`.
+## Gradient Boosting results from this checkout
 
-The published suite result for the tuned hourly model, which this run did not recompute, is learning rate 0.1, depth 3, minimum leaf 20, 40 iterations, validation log-loss about 0.948, test log-loss about 0.958, and RMSE about 0.87°C.
+| Run | Test rows | RMSE (°C) | MAE (°C) | Bracket log-loss | P&L |
+|---|---:|---:|---:|---:|---:|
+| Daily GB, default | 1,058 | 1.804 | 1.434 | 2.018 | — |
+| Daily GB, tuned | 1,058 | 1.682 | 1.317 | 1.956 | — |
+| Seven-quantile GB, spread ×1.15 | 1,058 | — | — | 1.997 | — |
+| Hourly GB, tuned | — | 0.868 | — | 0.958 | +3.14 |
 
-### 8. Run the Gradient Boosting Polymarket backtest
+The 1,058 test days run from 1 January 2024 through 23 November 2026. The tuned setting is depth 4, learning rate 0.05, and 533 trees. Its bracket hit rate is 26.7%. The default hit rate is 21.6%. On the same days, predicting yesterday's maximum has RMSE 2.10°C and a 21.8% hit rate.
 
-This step was not run. It needs `data/pm_price_10min.csv`, plus the prediction files from steps 5 and 6. The hourly leg also needs step 7.
+The default bracket log-loss of 2.018 uses that model's own 2023 residual standard deviation, 1.74°C. The suite-matched figure, which reused the tuned standard deviation of 1.54°C, is 2.043 and is stored in `gb_daily_metrics.csv`.
 
-```bash
-python gb_backtest.py
-```
+The calibrated quantile model covers the actual maximum with its nominal 80% interval on 76.7% of test days. The average width of that interval is 4.14°C. The tuned point forecast with one normal residual still has the lower bracket log-loss, 1.956 against 1.997. The quantile point forecast is the median, so this table leaves its RMSE blank and scores the distribution with bracket log-loss.
 
-The taker fee is:
+Permutation importance on 2023 is led by yesterday's mean temperature, yesterday's minimum, and the seasonal cosine. The year column has zero importance once the seasonal terms are present.
 
-```text
-fee = 0.05 * price * (1 - price)
-```
+The hourly row and the published daily-quantile first-signal PnL of about +7.04 are the earlier suite figures. This checkout did not recompute them. The backtest fee is `0.05 * price * (1 - price)`, and the minimum edge is 5 percentage points.
 
-For Buy Yes:
+## Optional hourly extension
 
-```text
-edge = model_p - price - fee
-```
+`gb_hourly.py` needs `hourly_frame.csv` and `daily_table.csv` in `ISOM 3360/ISOM3360_GB_Sullivan/data/`. `gb_backtest.py` also needs `pm_price_10min.csv`. The published tuned hourly result is learning rate 0.1, depth 3, minimum leaf 20, 40 iterations, validation log-loss about 0.948, test log-loss about 0.958, RMSE about 0.87°C, and first-signal PnL about +3.14.
 
-For Buy No:
+## Neural network
 
-```text
-edge = (1 - model_p) - (1 - price) - fee
-```
-
-A trade is recorded when the edge exceeds 0.05. Excluded market dates are `2026-03-13`, `2026-03-14`, `2026-05-18`, and `2026-05-19`. Daily default, daily tuned, and calibrated quantile forecasts are scored at 00:10. The tuned hourly forecast is scored at `h:10`, and the same signals are also priced 70 minutes later. A 5,000-draw day-block bootstrap uses seed 0.
-
-Results would be written to:
-
-```text
-ISOM 3360/ISOM3360_GB_Sullivan/RESULT/backtest/gb_backtest_summary.csv
-ISOM 3360/ISOM3360_GB_Sullivan/RESULT/backtest/gb_backtest_first_signal_trades.csv
-```
-
-The published suite figures, which this run did not recompute, are a daily quantile first-signal PnL of about +7.04 and an hourly first-signal PnL of about +3.14.
-
-### 9. Train the neural network
-
-Run this from the repository root after step 2. It reads the cleaned HKO table and uses the same split as the daily Gradient Boosting models: train through 2022, validate on 2023, and test from 2024 onward. Each network has hidden layers of 64 and 32 units. Features are standardized on the training rows of that split. Cutoff classifiers run from 8°C through the highest observed degree, and the cutoff probabilities are made monotonic.
+Run this from the repository root after Step 3. It reads the cleaned HKO table. The split is train through 2022, validation 2023, and test from 2024 onward. Each network has hidden layers of 64 and 32 units. Features are standardized on the training rows of that split. One network predicts the continuous maximum. Separate networks predict `P(maximum >= cutoff)` from 8°C through the highest observed degree, and those probabilities are made monotonic.
 
 ```bash
-/home/codespace/.python/current/bin/python3 "ISOM 3360/ann_models.py"
+python "ISOM 3360/ann_models.py"
 ```
 
-Results are written to:
+Results are saved under `ISOM 3360/RESULT/`:
 
 ```text
 ISOM 3360/RESULT/ann_predictions.csv
 ISOM 3360/RESULT/ann_metrics.csv
 ```
 
-On the test set the temperature RMSE is 1.73°C and the MAE is 1.35°C. On 2023 the RMSE is 1.65°C and the MAE is 1.32°C.
+| Run | Test rows | RMSE (°C) | MAE (°C) |
+|---|---:|---:|---:|
+| Neural network, test from 2024 | 1,004 | 1.730 | 1.355 |
+| Neural network, validation 2023 | 365 | 1.653 | 1.323 |
 
-### 10. Cluster days and predict with k-means++
+Cutoff Brier scores and log-loss are in `ann_metrics.csv`. This test window is the cleaned table, so it is shorter than the 1,058-day Gradient Boosting window.
 
-Run these from the repository root after step 2. Both scripts read the cleaned HKO table, standardize the weather features, and leave out `date`, `year`, and the target. The first script clusters every day and chooses `k` from 2 through 8 by silhouette score. The second script predicts the daily maximum: each day is assigned to the nearest cluster, and the prediction is that cluster's mean training temperature. Cutoff probabilities are the share of training days in the cluster at or above each cutoff. When `--k` is omitted, `k` is chosen from 2 through 20 by the lowest 2023 RMSE.
+## k-means++
+
+Run these from the repository root after Step 3. Both scripts read the cleaned HKO table, standardize the weather features, and leave out `date`, `year`, and the target.
 
 ```bash
-/home/codespace/.python/current/bin/python3 "ISOM 3360/kmeans_plus_plus.py"
-/home/codespace/.python/current/bin/python3 "ISOM 3360/kmeans_plus_plus_predict.py"
+python "ISOM 3360/kmeans_plus_plus.py"
+python "ISOM 3360/kmeans_plus_plus_predict.py"
 ```
 
-Results are written to:
+The first script clusters every day and chooses `k` from 2 through 8 by silhouette score. The second script predicts the daily maximum: each day is assigned to the nearest cluster, and the prediction is that cluster's mean training temperature. Cutoff probabilities are the share of training days in the cluster at or above each cutoff. When `--k` is omitted, `k` is chosen from 2 through 20 by the lowest 2023 RMSE.
+
+Results are saved under `ISOM 3360/RESULT/kmeans/`:
 
 ```text
 ISOM 3360/RESULT/kmeans/kmeans_assignments.csv
@@ -243,39 +230,9 @@ ISOM 3360/RESULT/kmeans/kmeans_prediction_clusters.csv
 ISOM 3360/RESULT/kmeans/kmeans_prediction_k_selection.csv
 ```
 
-Silhouette score selects 2 clusters: a cooler group of 2,759 days with mean maximum 21.9°C, and a warmer group of 3,358 days with mean maximum 30.6°C. The prediction search selects 19 clusters. On the test set that model has RMSE 2.61°C and MAE 2.08°C. On 2023 the RMSE is 2.40°C and the MAE is 1.94°C.
+| Run | Test rows | RMSE (°C) | MAE (°C) |
+|---|---:|---:|---:|
+| k-means++, 19 clusters, test from 2024 | 1,004 | 2.606 | 2.080 |
+| k-means++, 19 clusters, validation 2023 | 365 | 2.404 | 1.941 |
 
-## Interpreting Results
-
-The day-ahead regression is evaluated with RMSE and MAE. Lower values are better. Bracket hit is the share of days on which the floor of the prediction equals the floor of the actual maximum. Bracket log-loss is the mean negative log probability of that integer degree. The quantile model is also evaluated by 80% and 90% interval coverage.
-
-On the Gradient Boosting test window of 1,058 days, persistence (yesterday's maximum) has RMSE 2.10°C and a 21.8% bracket hit rate. The tuned Gradient Boosting model has RMSE 1.68°C and a 26.7% hit rate. On the cleaned-table test period from 2024 onward, the neural network RMSE is 1.73°C and the 19-cluster k-means++ RMSE is 2.61°C. Those two test windows are not the same length, because the Gradient Boosting table runs through 23 November 2026 and the cleaned table used by the other two models ends earlier.
-
-Polymarket prices are not model inputs. They are reserved for the backtest, where model probabilities are compared with market prices after fees and a minimum edge.
-
-## Future Forecasting
-
-The current Gradient Boosting scripts evaluate dates that already have known target temperatures. They do not yet generate an unlabeled forecast after the latest HKO date.
-
-To forecast a future date, the project needs:
-
-1. New HKO observations through the day before the forecast date.
-2. A prediction mode that builds features without requiring the future target.
-3. A model retrained on all labelled historical data available at that time.
-
-Missing future target values do not prevent forecasting, but future input weather observations are required for lagged and rolling features.
-
-## Daily GitHub Action
-
-The workflow at `.github/workflows/daily-data-update.yml` runs every day at `01:15 UTC`. It can also be started manually from the repository's **Actions** tab.
-
-The daily workflow:
-
-1. Installs the Python dependencies.
-2. Refreshes Polymarket markets, hourly prices, and HKO settlement extracts.
-3. Cleans the PM files.
-4. Commits and pushes changed files under `ISOM 3360/Storage/PM`.
-
-The workflow does not retrain Gradient Boosting, the neural network, or k-means++ every day. The HKO historical CSV source is updated less frequently, and model training requires completed target temperatures. When new labelled HKO data becomes available, run the HKO builder, the feature-selection script, `gb_daily.py`, `gb_quantile.py`, `ann_models.py`, and `kmeans_plus_plus_predict.py` before publishing new model results.
-
-For the scheduled workflow to push commits, the repository Actions setting **Workflow permissions** must allow read and write access to repository contents.
+Silhouette score selects 2 clusters on the full cleaned sample: 2,759 cooler days with mean maximum 21.9°C, and 3,358 warmer days with mean maximum 30.6°C. The prediction search selects 19 clusters. Pass `--k` to either script to fix the cluster count.
